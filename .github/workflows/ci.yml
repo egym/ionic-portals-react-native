@@ -1,18 +1,22 @@
 name: CI
+
 on:
   push:
-    branches:
-      - '*'
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
+  check-library:
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup
         uses: ./.github/actions/setup
@@ -23,131 +27,72 @@ jobs:
       - name: Typecheck files
         run: yarn typecheck
 
-  # test:
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Checkout
-  #       uses: actions/checkout@v5
-
-  #     - name: Setup
-  #       uses: ./.github/actions/setup
-
-  #     - name: Run unit tests
-  #       run: yarn test --maxWorkers=2 --coverage
-
-  build-library:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup
-        uses: ./.github/actions/setup
-
       - name: Build package
         run: yarn prepare
 
-  build-android:
-    runs-on: ubuntu-latest
-    env:
-      TURBO_CACHE_DIR: .turbo/android
+  build-example:
+    name: Build ${{ matrix.platform }} example
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Android
+            runner: ubuntu-24.04
+          - platform: iOS
+            runner: macos-15
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup
         uses: ./.github/actions/setup
 
-      - name: Cache turborepo for Android
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-turborepo-android-
-
-      - name: Check turborepo cache for Android
+      - name: Build example web assets
+        working-directory: web
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:android').cache.status")
+          yarn install --immutable
+          yarn build
 
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
-          fi
-
-      - name: Install JDK
-        if: env.turbo_cache_hit != 1
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'zulu'
-          java-version: '17'
-
-      - name: Finalize Android SDK
-        if: env.turbo_cache_hit != 1
+      - name: Install Portals CLI
+        shell: bash
         run: |
-          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
-
-      - name: Cache Gradle
-        if: env.turbo_cache_hit != 1
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/wrapper
-            ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-${{ hashFiles('example/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          version=0.3.7
+          platform="$(uname -s)_$(uname -m)"
+          # https://github.com/ionic-team/portals-cli-releases/releases/download/0.3.7/checksums.txt
+          case "$platform" in
+            Linux_x86_64) sha256=1c72ee5bc3f41c743f05b36bf60e6443bbef1e2b7fe1833fb5d7972886689959 ;;
+            Darwin_arm64) sha256=b73337b59f73af7f64f51a1837e036f5728718e7324ba8126a3c3a8d8655b5bc ;;
+            *) echo "::error::Unsupported Portals CLI platform: $platform"; exit 1 ;;
+          esac
+          archive="portals_${platform}.tar.gz"
+          install_dir="$(mktemp -d "$RUNNER_TEMP/portals.XXXXXX")"
+          cd "$install_dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --output "$archive" \
+            "https://github.com/ionic-team/portals-cli-releases/releases/download/$version/$archive"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
+          tar -xzf "$archive" portals
+          printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
 
       - name: Build example for Android
+        if: matrix.platform == 'Android'
         env:
-          JAVA_OPTS: '-XX:MaxHeapSize=6g'
+          GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.workers.max=2'
         run: |
-          yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
-
-  build-ios:
-    runs-on: macos-14
-    env:
-      TURBO_CACHE_DIR: .turbo/ios
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup
-        uses: ./.github/actions/setup
-
-      - name: Cache turborepo for iOS
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-turborepo-ios-
-
-      - name: Check turborepo cache for iOS
-        run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:ios').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
-          fi
-
-      - name: Cache cocoapods
-        if: env.turbo_cache_hit != 1
-        id: cocoapods-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            **/ios/Pods
-          key: ${{ runner.os }}-cocoapods-${{ hashFiles('example/ios/Podfile.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cocoapods-${{ hashFiles('example/ios/Podfile.lock') }}
-
-      - name: Install cocoapods
-        run: |
-          cd example/ios
-          pod install
-        env:
-          NO_FLIPPER: 1
+          # The Capacitor 8 dependency contains Java 21 bytecode.
+          export JAVA_HOME="${JAVA_HOME_21_X64:?Hosted JDK 21 is required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          yarn example build:android
 
       - name: Build example for iOS
+        if: matrix.platform == 'iOS'
+        env:
+          # Capacitor 8 needs Xcode 26+, and React Native's fmt fails with Xcode 26.4's clang.
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          NO_FLIPPER: '1'
         run: |
-          yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+          (cd example/ios && pod install)
+          yarn example build:ios -destination 'generic/platform=iOS Simulator'

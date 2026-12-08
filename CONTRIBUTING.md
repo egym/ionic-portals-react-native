@@ -83,15 +83,9 @@ We use [TypeScript](https://www.typescriptlang.org/) for type checking, [ESLint]
 
 Our pre-commit hooks verify that the linter and tests pass when committing.
 
-### Publishing to npm
+### Continuous integration
 
-We use [release-it](https://github.com/release-it/release-it) to make it easier to publish new versions. It handles common tasks like bumping version based on semver, creating tags and releases etc.
-
-To publish new versions, run the following:
-
-```sh
-yarn release
-```
+CI runs on pushes to `main` and pull requests targeting `main`. It lints and type-checks the library, builds the package, and builds the Android and iOS examples with the bundled web assets. Pushing a release branch or tag does not publish a package.
 
 ### Scripts
 
